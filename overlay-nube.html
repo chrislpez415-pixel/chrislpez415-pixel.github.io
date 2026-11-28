@@ -40,279 +40,154 @@
 .fx-battle{display:none;position:absolute;top:3cqw;right:3cqw;padding:10px 20px;border-radius:14px;color:#fff;font-weight:800;font-size:clamp(13px,2.8cqw,22px);
   background:linear-gradient(135deg,#ff3d81,#ff7a18);box-shadow:0 8px 24px rgba(0,0,0,.4)}
 
+/* Particulas DOM/CSS (sin canvas): este formato SI se anima en LIVE Studio */
+#fxlayer{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+.p{position:absolute;will-change:transform,opacity}
+.p-coin{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff6b0,#ffd54a 55%,#c8912a);box-shadow:0 0 10px rgba(255,213,74,.8),inset 0 0 0 3px rgba(160,105,20,.55);animation-name:pfall;animation-timing-function:linear;animation-fill-mode:forwards;opacity:0}
+.p-confetti{width:9px;height:14px;border-radius:2px;animation-name:pfall;animation-timing-function:linear;animation-fill-mode:forwards;opacity:0}
+.p-heart{font-size:30px;color:#ff4d6d;text-shadow:0 0 12px rgba(255,77,109,.9);animation-name:pup;animation-timing-function:ease-out;animation-fill-mode:forwards;opacity:0}
+.p-spark{width:8px;height:8px;border-radius:50%;animation-name:pburst;animation-timing-function:ease-out;animation-fill-mode:forwards;opacity:0}
+.p-rocket{width:6px;height:16px;border-radius:3px;background:linear-gradient(#fff,#ffd54a);box-shadow:0 0 14px #ffd54a;animation-name:prise;animation-timing-function:ease-out;animation-fill-mode:forwards;opacity:0}
+.p-flash{position:fixed;inset:0;background:#fff;animation-name:pflash;animation-timing-function:ease-out;animation-fill-mode:forwards;opacity:0;pointer-events:none}
+.p-ring{width:60px;height:60px;border-radius:50%;border:6px solid #ffb74d;animation-name:pring;animation-timing-function:ease-out;animation-fill-mode:forwards;opacity:0}
+.p-bolt{animation-name:pbolt;animation-timing-function:steps(1);animation-fill-mode:forwards;opacity:0}
+@keyframes pfall{0%{transform:translate3d(0,-8vh,0) rotate(0deg);opacity:0}6%{opacity:1}100%{transform:translate3d(var(--sway,0px),108vh,0) rotate(var(--rot,540deg));opacity:1}}
+@keyframes pup{0%{transform:translate3d(0,0,0) scale(.6);opacity:0}10%{opacity:1}100%{transform:translate3d(var(--sway,0px),-106vh,0) scale(1.15);opacity:.9}}
+@keyframes pburst{0%{transform:translate(0,0) scale(1);opacity:0}8%{opacity:1}100%{transform:translate(var(--tx),var(--ty)) scale(.35);opacity:0}}
+@keyframes prise{0%{transform:translateY(0);opacity:1}90%{opacity:1}100%{transform:translateY(calc(-1 * var(--rise)));opacity:0}}
+@keyframes pflash{0%{opacity:0}12%{opacity:.85}100%{opacity:0}}
+@keyframes pring{0%{transform:translate(-50%,-50%) scale(.3);opacity:1}100%{transform:translate(-50%,-50%) scale(9);opacity:0}}
+@keyframes pbolt{0%{opacity:0}10%{opacity:1}22%{opacity:.15}34%{opacity:1}48%{opacity:.2}62%{opacity:1}100%{opacity:0}}
+
 </style></head>
 <body><div id="root"></div><div id="boot">&#128081; SUPREME LIVE &middot; conectando&hellip;</div>
 <script>
-// ============================================================
-// SUPREME LIVE - Motor de efectos (Canvas + WebAudio)  · v2.7 optimizado
-// Lo usan el overlay y las vistas previas. Todo generado por código.
-//  - Las partículas usan "sprites" prearmados (sin shadowBlur en cada frame)
-//  - El lienzo se limita a 1400 px de ancho y se escala solo (menos carga de GPU)
-//  - Calidad adaptable: si el equipo se pone lento, baja las partículas solo
-//  - Sin animación activa no corre ningún ciclo (0% de CPU)
-//  - Si llegan muchas alertas juntas, se aceleran para no atrasar el live
-// ============================================================
-(function (g) {
-  const R = (a, b) => a + Math.random() * (b - a);
-  const P = (a) => a[Math.floor(Math.random() * a.length)];
-  const COLORS = ['#ff3d81', '#ffd54a', '#38e8ff', '#7c4dff', '#69f0ae', '#ff7a18'];
-  const el = (tag, cls, parent) => { const e = document.createElement(tag); e.className = cls; if (parent) parent.appendChild(e); return e; };
-  const initialAvatar = (n) => 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#7c4dff"/><text x="60" y="78" font-size="56" text-anchor="middle" fill="white" font-family="Segoe UI">${(n || '?')[0].toUpperCase()}</text></svg>`);
 
-  // ---------- SONIDOS sintetizados (no hace falta ningún archivo) ----------
-  const Snd = {
-    ctx: null, vol: 0.8,
-    c() { if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); return this.ctx; },
-    tone(f, d, type = 'sine', v = 0.3, t = 0, f2) {
-      const c = this.c(), o = c.createOscillator(), gn = c.createGain(), s = c.currentTime + t;
-      o.type = type; o.frequency.setValueAtTime(f, s); if (f2) o.frequency.exponentialRampToValueAtTime(f2, s + d);
-      gn.gain.setValueAtTime(Math.max(0.0002, v * this.vol), s); gn.gain.exponentialRampToValueAtTime(0.0001, s + d);
-      o.connect(gn).connect(c.destination); o.start(s); o.stop(s + d + 0.05);
-    },
-    noise(d, v = 0.4, freq = 1000, type = 'lowpass', t = 0) {
-      const c = this.c(), n = Math.floor(c.sampleRate * d), b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0);
-      for (let i = 0; i < n; i++) a[i] = Math.random() * 2 - 1;
-      const s = c.createBufferSource(); s.buffer = b;
-      const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = freq;
-      const gn = c.createGain(), st = c.currentTime + t;
-      gn.gain.setValueAtTime(Math.max(0.0002, v * this.vol), st); gn.gain.exponentialRampToValueAtTime(0.0001, st + d);
-      s.connect(fl).connect(gn).connect(c.destination); s.start(st);
-    },
-    play(n) { try { const f = this.lib[n]; if (f) f.call(this); } catch (e) {} },
-    lib: {
-      monedas() { for (let i = 0; i < 7; i++) this.tone(1300 + i * 90, 0.14, 'square', 0.12, i * 0.07); },
-      confeti() { this.noise(0.25, 0.5, 3000, 'highpass'); this.tone(520, 0.3, 'triangle', 0.2, 0.05, 1040); },
-      fuegos() { this.tone(300, 0.5, 'sawtooth', 0.1, 0, 1500); this.noise(0.9, 0.6, 900, 'lowpass', 0.5); },
-      explosion() { this.noise(1, 0.9, 500); this.tone(110, 0.8, 'sine', 0.6, 0, 35); },
-      corazones() { this.tone(660, 0.4, 'sine', 0.3); this.tone(990, 0.5, 'sine', 0.25, 0.15); },
-      rayo() { this.noise(0.5, 0.9, 2000, 'highpass'); this.noise(1.2, 0.7, 200, 'lowpass', 0.1); },
-      aviso() { this.tone(880, 0.25, 'triangle', 0.3); this.tone(1320, 0.4, 'triangle', 0.3, 0.15); }
+const FXLite = {
+  layer: null, goalsEl: null, battleEl: null, goalEls: {},
+  init(root) {
+    const r = document.createElement('div'); r.className = 'fx-root'; root.appendChild(r);
+    this.layer = document.createElement('div'); this.layer.id = 'fxlayer'; root.appendChild(this.layer);
+    this.goalsEl = document.createElement('div'); this.goalsEl.className = 'fx-goals'; r.appendChild(this.goalsEl);
+    this.battleEl = document.createElement('div'); this.battleEl.className = 'fx-battle'; r.appendChild(this.battleEl);
+  },
+  el(cls, parent, html) { const d = document.createElement('div'); d.className = cls; if (html != null) d.innerHTML = html; (parent || this.layer).appendChild(d); setTimeout(() => d.remove(), 10000); return d; },
+  cleanup() { if (this.layer) while (this.layer.children.length > 240) this.layer.firstChild.remove(); },
+  enqueue(p) {
+    if (!p) return;
+    if (p.fx) this.runFx(p.fx);
+    if (p.bigText) this.bigText(p.bigText);
+    if (p.alert) this.alertCard(p.alert);
+    if (p.media && p.media.url && /^https:/i.test(p.media.url)) this.media(p.media);
+    this.cleanup();
+  },
+  runFx(name) { (this.fxs[name] || this.fxs.confetti).call(this); },
+  R(a, b) { return a + Math.random() * (b - a); },
+  fall(cls, n, html) {
+    for (let i = 0; i < n; i++) {
+      const d = this.el('p ' + cls, this.layer, html);
+      d.style.left = this.R(0, 97) + 'vw'; d.style.top = '-8vh';
+      d.style.setProperty('--sway', this.R(-70, 70) + 'px'); d.style.setProperty('--rot', this.R(300, 900) + 'deg');
+      d.style.animationDuration = this.R(2.6, 4.4) + 's'; d.style.animationDelay = this.R(0, 1.7) + 's';
+      if (cls === 'p-confetti') d.style.background = ['#ff3d81', '#ffd54a', '#38e8ff', '#7c4dff', '#69f0ae'][i % 5];
     }
-  };
-
-  // ---------- Sprites: cada brillo/corazón/moneda se dibuja UNA vez y luego solo se copia ----------
-  const sprites = {};
-  const sprite = (key, size, paint) => {
-    if (!sprites[key]) { const c = document.createElement('canvas'); c.width = c.height = size; paint(c.getContext('2d')); sprites[key] = c; }
-    return sprites[key];
-  };
-
-  // ---------- Dibujo de partículas ----------
-  const draws = {
-    rect(c, p) { c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillStyle = p.color; c.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); c.restore(); },
-    dot(c, p) {
-      const s = sprite('d' + p.color, 64, (x) => { x.fillStyle = p.color; x.shadowColor = p.color; x.shadowBlur = 14; x.beginPath(); x.arc(32, 32, 12, 0, 7); x.fill(); }), k = p.s / 12;
-      c.drawImage(s, p.x - 32 * k, p.y - 32 * k, 64 * k, 64 * k);
-    },
-    coin(c, p) {
-      const s = sprite('coin', 64, (x) => {
-        const gr = x.createRadialGradient(32, 32, 3, 32, 32, 30); gr.addColorStop(0, '#fff3a0'); gr.addColorStop(1, '#e0a800');
-        x.fillStyle = gr; x.beginPath(); x.arc(32, 32, 29, 0, 7); x.fill(); x.strokeStyle = '#a87400'; x.lineWidth = 4; x.stroke();
-        x.fillStyle = '#a87400'; x.font = 'bold 32px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('$', 32, 34);
-      }), k = p.s / 29;
-      c.save(); c.translate(p.x, p.y); c.scale(k * Math.max(0.12, Math.abs(Math.cos(p.rot))), k); c.drawImage(s, -32, -32); c.restore();
-    },
-    heart(c, p) {
-      const s = sprite('h' + p.color, 72, (x) => {
-        x.translate(36, 38); x.fillStyle = p.color; x.shadowColor = p.color; x.shadowBlur = 12;
-        x.beginPath(); x.moveTo(0, 6); x.bezierCurveTo(-18, -6, -8, -20, 0, -9); x.bezierCurveTo(8, -20, 18, -6, 0, 6); x.fill();
-      }), k = p.s / 20;
-      c.drawImage(s, p.x - 36 * k, p.y - 38 * k, 72 * k, 72 * k);
-    },
-    ring(c, p) { c.strokeStyle = p.color; c.lineWidth = 6; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.stroke(); },
-    flash(c, p) {
-      const gr = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r); gr.addColorStop(0, 'rgba(255,255,255,.9)'); gr.addColorStop(1, 'rgba(255,200,80,0)');
-      c.fillStyle = gr; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill();
-    },
-    bolt(c, p) {   // dos trazos (ancho translúcido + fino blanco) en vez de shadowBlur
-      c.lineJoin = 'round'; c.lineCap = 'round'; c.beginPath();
-      p.pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]));
-      c.strokeStyle = 'rgba(138,180,255,.35)'; c.lineWidth = p.s * 4.5; c.stroke();
-      c.strokeStyle = '#fff'; c.lineWidth = p.s; c.stroke();
-    },
-    whiteout(c, p) { c.fillStyle = 'rgba(200,220,255,.18)'; c.fillRect(0, 0, p.w, p.h); }
-  };
-
-  class Engine {
-    constructor(root) {
-      this.root = root; root.classList.add('fx-root');
-      this.cv = el('canvas', '', root); this.ctx = this.cv.getContext('2d');
-      this.layer = el('div', 'fx-layer', root);
-      this.goalsEl = el('div', 'fx-goals', root); this.battleEl = el('div', 'fx-battle', root);
-      this.goalEls = {}; this.parts = []; this.spawn = []; this.queue = []; this.busy = false;
-      this.W = 1; this.H = 1; this.k = 1; this.q = 1; this.slow = 0; this.raf = 0; this.last = 0; this.lastTickAt = performance.now();
-      this.loop = (t) => {
-        const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t; this.lastTickAt = t; this.tick(dt);
-        this.raf = (this.parts.length || this.spawn.length) ? requestAnimationFrame(this.loop) : 0;   // sin nada activo, el ciclo se detiene
-      };
-      // Respaldo del ciclo: en LIVE Studio y en pestañas en segundo plano el navegador pausa
-      // requestAnimationFrame y el canvas se congela (el texto y las metas, que van por CSS, sí se ven).
-      // Si hay partículas esperando y el rAF no avanza, un temporizador mueve el ciclo.
-      setInterval(() => {
-        if ((this.parts.length || this.spawn.length) && performance.now() - this.lastTickAt > 120) {
-          if (this.raf) cancelAnimationFrame(this.raf);
-          this.loop(performance.now());
-        }
-      }, 40);
-      new ResizeObserver(() => this.resize()).observe(root); this.resize();
+  },
+  burst(x, y, colors, n, power) {
+    for (let i = 0; i < n; i++) {
+      const d = this.el('p p-spark');
+      const a = Math.random() * Math.PI * 2, dist = this.R(40, power || 190);
+      d.style.left = x + 'vw'; d.style.top = y + 'vh'; d.style.background = colors[i % colors.length];
+      d.style.boxShadow = '0 0 10px ' + colors[i % colors.length];
+      d.style.setProperty('--tx', Math.cos(a) * dist + 'px'); d.style.setProperty('--ty', Math.sin(a) * dist + 60 + 'px');
+      d.style.animationDuration = this.R(0.8, 1.5) + 's';
     }
-    wake() { if (!this.raf) { this.q = Math.min(1, this.q + 0.15); this.last = performance.now(); this.lastTickAt = this.last; this.raf = requestAnimationFrame(this.loop); } }
-    resize() {
-      const W = this.root.clientWidth || 1, H = this.root.clientHeight || 1;
-      this.W = W; this.H = H; this.k = Math.min(1, 1400 / W);
-      this.cv.width = Math.max(1, Math.round(W * this.k)); this.cv.height = Math.max(1, Math.round(H * this.k));
-      this.S = Math.max(0.5, Math.min(1, Math.min(W, H) / 760));
-    }
-    add(o) {
-      const p = Object.assign({ x: 0, y: 0, vx: 0, vy: 0, g: 0, life: 2, rot: 0, vr: 0, vrad: 0, s: 5, color: '#fff', kind: 'dot', fade: 0.5, r: 0 }, o);
-      if (this.parts.length < 300) { this.parts.push(p); this.wake(); } return p;
-    }
-    stream(sec, rate, make) { this.spawn.push({ until: performance.now() + sec * 1000, rate: rate * this.q, acc: 0, make }); this.wake(); }
-    tick(dt) {
-      const c = this.ctx;
-      // Sin partículas ni emisores activos no se dibuja nada (ahorra CPU/GPU)
-      if (!this.parts.length && !this.spawn.length) { if (this.dirty) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, this.cv.width, this.cv.height); this.dirty = false; } return; }
-      this.dirty = true;
-      // Calidad adaptable: si hay tirones (<30 fps) baja la cantidad de partículas
-      if (dt > 0.034) { if (++this.slow > 20 && this.q > 0.4) { this.q = Math.max(0.4, this.q - 0.2); this.slow = 0; } } else if (this.slow > 0) this.slow -= 0.25;
-      const now = performance.now();
-      c.setTransform(this.k, 0, 0, this.k, 0, 0); c.clearRect(0, 0, this.W, this.H);
-      this.spawn = this.spawn.filter(s => now < s.until);
-      this.spawn.forEach(s => { s.acc += s.rate * dt; while (s.acc >= 1) { s.acc--; s.make(); } });
-      for (let i = this.parts.length - 1; i >= 0; i--) {
-        const p = this.parts[i];
-        p.vy += p.g * dt; if (p.drag) { const k = Math.max(0, 1 - p.drag * dt); p.vx *= k; p.vy *= k; }
-        p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.r += p.vrad * dt; p.life -= dt;
-        if (p.update) p.update(p, dt);
-        if (p.life <= 0) { this.parts.splice(i, 1); if (p.die) p.die(); continue; }
-        if (p.step && Math.random() < 0.6) p.step();
-        c.globalAlpha = p.life < p.fade ? Math.max(0, p.life / p.fade) : 1; draws[p.kind](c, p);
+  },
+  fxs: {
+    coins() { this.fall('p-coin', 38); },
+    confetti() { this.fall('p-confetti', 48); },
+    hearts() {
+      for (let i = 0; i < 22; i++) {
+        const d = this.el('p p-heart', this.layer, '&#10084;');
+        d.style.left = this.R(0, 95) + 'vw'; d.style.top = '104vh'; d.style.fontSize = this.R(20, 44) + 'px';
+        d.style.setProperty('--sway', this.R(-60, 60) + 'px');
+        d.style.animationDuration = this.R(3, 5) + 's'; d.style.animationDelay = this.R(0, 1.6) + 's';
       }
-      c.globalAlpha = 1;
-    }
-    burst(x, y, color, n) {
-      const S = this.S || 1; n = Math.max(6, Math.round(n * this.q));
-      for (let i = 0; i < n; i++) {
-        const a = R(0, 6.283), sp = R(50, 320) * S;
-        this.add({ kind: 'dot', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 150, drag: 1.4, life: R(1, 1.8), s: R(1.5, 3.5), color: color || P(COLORS), fade: 0.6 });
+    },
+    fireworks() {
+      for (let r = 0; r < 5; r++) {
+        const x = this.R(12, 85), rise = this.R(38, 62), delay = r * 0.45;
+        const rk = this.el('p p-rocket');
+        rk.style.left = x + 'vw'; rk.style.top = '96vh'; rk.style.setProperty('--rise', rise + 'vh');
+        rk.style.animationDuration = '0.9s'; rk.style.animationDelay = delay + 's';
+        setTimeout(() => this.burst(x, 96 - rise, ['#ffd54a', '#ff3d81', '#38e8ff', '#ffffff', '#69f0ae'], 18, 200), delay * 1000 + 880);
       }
+    },
+    explosion() {
+      const f = this.el('p-flash'); f.style.animationDuration = '0.55s';
+      const ring = this.el('p p-ring'); ring.style.left = '50vw'; ring.style.top = '45vh'; ring.style.animationDuration = '0.9s';
+      this.burst(50, 45, ['#ffb74d', '#ff7043', '#ffd54a', '#ffffff'], 30, 260);
+    },
+    lightning() {
+      const f = this.el('p-flash'); f.style.animationDuration = '0.8s';
+      const b = this.el('p p-bolt', this.layer, '<svg width="120" height="320" viewBox="0 0 120 320"><path d="M70 0 L20 170 L52 170 L34 320 L104 128 L68 128 L96 0 Z" fill="#fff59d" stroke="#ffd54a" stroke-width="3"/></svg>');
+      b.style.left = this.R(30, 62) + 'vw'; b.style.top = '2vh'; b.style.animationDuration = '0.85s';
+      this.burst(50, 30, ['#fff59d', '#8ab4ff', '#ffffff'], 12, 130);
     }
-    rocket() {
-      const x = R(0.15, 0.85) * this.W, ty = R(0.12, 0.45) * this.H, t = 0.9, col = P(COLORS);
-      const pr = this.add({ kind: 'dot', x, y: this.H, vy: -(this.H - ty) / t, life: t, s: 4, color: '#fff', fade: 0.01 });
-      pr.step = () => this.add({ kind: 'dot', x: pr.x + R(-2, 2), y: pr.y, vy: 60, life: 0.5, s: 2.5, color: '#ffe9a0' });
-      pr.die = () => { this.burst(x, ty, col, 70); this.burst(x, ty, '#fff', 20); };
-    }
-    bolt() {
-      const x0 = R(0.15, 0.85) * this.W, pts = [[x0, 0]]; let x = x0;
-      for (let y = 40; y < this.H; y += 40) { x += R(-60, 60); pts.push([x, y]); }
-      this.add({ kind: 'bolt', pts, life: 0.35, fade: 0.3, s: R(3, 6) });
-      const k = Math.floor(R(3, pts.length - 3)), br = [pts[k]]; let bx = pts[k][0];
-      for (let i = 1; i < 6; i++) { bx += R(20, 70) * (Math.random() < 0.5 ? -1 : 1); br.push([bx, pts[k][1] + i * 40]); }
-      this.add({ kind: 'bolt', pts: br, life: 0.3, fade: 0.25, s: 2.5 });
-      this.add({ kind: 'whiteout', w: this.W, h: this.H, life: 0.15, fade: 0.15 });
-    }
-    // ---------- Efectos incluidos ----------
-    get fxs() {
-      const W = this.W, H = this.H;
-      return {
-        coins: () => { const S = this.S || 1; this.stream(3, 42, () => this.add({ kind: 'coin', x: R(0, W), y: -30, vx: R(-25, 25), vy: R(130, 280) * S + 40, g: 240, s: R(13, 24), rot: R(0, 6), vr: R(2.5, 5.5), life: 4.5, fade: 0.01 })); },
-        confetti: () => {
-          const n = Math.max(20, Math.round(64 * this.q));
-          for (const left of [true, false]) for (let i = 0; i < n; i++)
-            this.add({ kind: 'rect', x: left ? 0 : W, y: H, vx: (left ? 1 : -1) * R(260, 780), vy: -R(420, 1050), g: 650, drag: 0.6, s: R(8, 15), vr: R(-10, 10), color: P(COLORS), life: R(2.5, 4) });
-          this.stream(2, 30, () => this.add({ kind: 'rect', x: R(0, W), y: -20, vy: R(90, 220), vx: R(-50, 50), s: R(8, 14), vr: R(-7, 7), color: P(COLORS), life: 5, fade: 0.01 }));
-        },
-        fireworks: () => { for (let i = 0; i < 6; i++) setTimeout(() => this.rocket(), i * 600); },
-        explosion: () => {
-          const cx = W / 2, cy = H / 2;
-          this.add({ kind: 'flash', x: cx, y: cy, r: Math.max(W, H) * 0.38, life: 0.45, fade: 0.45 });
-          this.add({ kind: 'ring', x: cx, y: cy, r: 10, vrad: 1000, color: '#ffb347', life: 0.65, fade: 0.65 });
-          this.burst(cx, cy, '#ff9d2e', 90); this.burst(cx, cy, '#ff3d00', 60); this.burst(cx, cy, '#fff', 24);
-          this.root.animate([{ transform: 'translate(0,0)' }, { transform: 'translate(-7px,5px)' }, { transform: 'translate(6px,-4px)' }, { transform: 'translate(0,0)' }], { duration: 380, iterations: 1 });
-        },
-        hearts: () => this.stream(4, 12, () => {
-          const ph = R(0, 6), p = this.add({ kind: 'heart', x: R(0, W), y: H + 30, vy: -R(90, 230), s: R(13, 26), color: P(['#ff3d81', '#ff6fa8', '#ff1744', '#ffb3cf']), life: 5.5, fade: 0.01 });
-          p.update = (q) => { q.vx = Math.sin(q.life * 3 + ph) * 55; };
-        }),
-        lightning: () => { for (let i = 0; i < 4; i++) setTimeout(() => this.bolt(), i * 350); }
-      };
-    }
-    // ---------- Texto gigante, alerta y medios ----------
-    bigText(t) {
-      const d = el('div', 'fx-text fx-st-' + t.style, this.layer); d.style.setProperty('--c', t.color || '#ffd54a');
-      const m = document.createElement('div');
-      if (t.style === 'rebote') [...t.text].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch === ' ' ? ' ' : ch; s.style.animationDelay = i * 50 + 'ms'; m.appendChild(s); });
-      else m.textContent = t.text;
-      d.appendChild(m);
-      if (t.sub) { const s = document.createElement('small'); s.textContent = t.sub; d.appendChild(s); }
-      if (t.style === 'fuego') this.stream(3.2, 90, () => this.add({ kind: 'dot', x: this.W / 2 + R(-250, 250), y: this.H * 0.4 + R(0, 50), vx: R(-30, 30), vy: -R(120, 300), g: -50, life: R(0.5, 1), s: R(3, 8), color: P(['#ff3d00', '#ff9100', '#ffd600']) }));
-      if (t.style === 'explosion') this.fxs.explosion();
-      return d;
-    }
-    alertCard(a) {
-      const d = el('div', 'fx-alert', this.layer), img = document.createElement('img');
-      img.src = a.avatar || initialAvatar(a.title); img.onerror = () => { img.src = initialAvatar(a.title); };
-      const box = document.createElement('div'), b = document.createElement('strong'), s = document.createElement('span');
-      b.textContent = a.title; s.textContent = a.msg; box.append(b, s); d.append(img, box); return d;
-    }
-    // Videos y GIFs cubren TODA la pantalla (las fotos fijas salen centradas)
-    media(m) {
-      const isV = m.type === 'video', e = document.createElement(isV ? 'video' : 'img');
-      const full = isV || /\.gif(\?|#|$)/i.test(m.url || '');
-      e.className = 'fx-media' + (full ? ' full' + (m.fit === 'contain' ? ' contain' : '') : ''); e.src = m.url;
-      if (isV) { e.autoplay = true; e.playsInline = true; e.muted = false; e.volume = Math.max(0, Math.min(1, Snd.vol)); }
-      this.layer.appendChild(e); return { el: e, video: isV };
-    }
-    // ---------- Cola: si llegan varios a la vez, salen en orden (y más rápido si hay muchos) ----------
-    enqueue(p) { if (this.queue.length > 12) this.queue.shift(); this.queue.push(p); this.pump(); }
-    async pump() {
-      if (this.busy || !this.queue.length) return;
-      this.busy = true; await this.run(this.queue.shift()); this.busy = false; this.pump();
-    }
-    run(p) {
-      return new Promise((res) => {
-        const vol = p.volume == null ? 0.8 : p.volume; Snd.vol = vol;
-        const n = this.queue.length, sp = n > 6 ? 0.45 : n > 3 ? 0.7 : 1;   // cola larga = alertas más cortas
-        if (p.soundUrl) { const a = new Audio(p.soundUrl); a.volume = vol; a.play().catch(() => {}); } else if (p.sound) Snd.play(p.sound);
-        const nodes = []; let vid = null; const dur = (p.duration || (p.fx === 'fireworks' ? 5500 : 4800)) * sp;
-        const f = p.fx && this.fxs[p.fx]; if (f) f();
-        if (p.bigText) nodes.push(this.bigText(p.bigText));
-        if (p.alert) nodes.push(this.alertCard(p.alert));
-        if (p.media) { const m = this.media(p.media); nodes.push(m.el); if (m.video) vid = m.el; }
-        let done = false;
-        const end = () => { if (done) return; done = true; nodes.forEach(n => { n.classList.add('out'); setTimeout(() => n.remove(), 500); }); setTimeout(res, 350); };
-        if (vid) { vid.onended = end; vid.onerror = end; vid.play().catch(() => {}); setTimeout(end, 60000); } else setTimeout(end, dur);
-      });
-    }
-    // ---------- Metas y batalla ----------
-    setGoals(list) {
-      const ids = new Set();
-      (list || []).filter(x => x.enabled).forEach((x) => {
-        ids.add(x.id); let e = this.goalEls[x.id];
-        if (!e) {
-          e = this.goalEls[x.id] = el('div', 'fx-goal', this.goalsEl);
-          e.innerHTML = '<div class="gt"><b></b><span></span></div><div class="bar"><i></i></div>';
-        }
-        e.querySelector('b').textContent = x.label; e.querySelector('span').textContent = `${Math.min(x.current, x.target)} / ${x.target}`;
-        e.querySelector('i').style.transform = 'scaleX(' + Math.max(0, Math.min(1, x.current / x.target)) + ')'; e.classList.toggle('done', x.current >= x.target);
-      });
-      Object.keys(this.goalEls).forEach(id => { if (!ids.has(id)) { this.goalEls[id].remove(); delete this.goalEls[id]; } });
-    }
-    setBattle(b) { this.battleEl.style.display = b && b.active ? 'block' : 'none'; this.battleEl.textContent = b ? `⚔ BATALLA · ${b.points} pts` : ''; }
+  },
+  bigText(bt) {
+    const host = document.querySelector('.fx-root');
+    const d = document.createElement('div');
+    d.className = 'fx-text' + (bt.style ? ' fx-st-' + bt.style : '');
+    if (bt.color) d.style.setProperty('--c', bt.color);
+    d.textContent = bt.text || '';
+    if (bt.sub) { const s = document.createElement('small'); s.textContent = bt.sub; d.appendChild(s); }
+    host.appendChild(d);
+    setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 450); }, 4600);
+  },
+  alertCard(a) {
+    const host = document.querySelector('.fx-root');
+    const d = document.createElement('div'); d.className = 'fx-alert';
+    const img = document.createElement('img'); img.src = a.avatar || ''; img.alt = ''; if (!a.avatar) img.style.display = 'none';
+    const box = document.createElement('div');
+    const st = document.createElement('strong'); st.textContent = a.title || a.name || '';
+    const sp = document.createElement('span'); sp.textContent = a.text || '';
+    box.appendChild(st); box.appendChild(sp); d.appendChild(img); d.appendChild(box); host.appendChild(d);
+    setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 450); }, 5200);
+  },
+  media(m) {
+    const host = document.querySelector('.fx-root');
+    const isVid = /\.(mp4|webm|mov)(\?|$)/i.test(m.url);
+    const e = document.createElement(isVid ? 'video' : 'img');
+    e.className = 'fx-media' + (m.fit === 'cover' || m.fit === 'contain' ? ' full' + (m.fit === 'contain' ? ' contain' : '') : '');
+    e.src = m.url; if (isVid) { e.autoplay = true; e.loop = true; e.muted = true; e.playsInline = true; }
+    host.appendChild(e); setTimeout(() => e.remove(), (m.duration || 6) * 1000);
+  },
+  setGoals(list) {
+    const ids = new Set();
+    (list || []).filter((x) => x.enabled).forEach((x) => {
+      ids.add(x.id); let e = this.goalEls[x.id];
+      if (!e) { e = this.goalEls[x.id] = document.createElement('div'); e.className = 'fx-goal'; e.innerHTML = '<div class="gt"><b></b><span></span></div><div class="bar"><i></i></div>'; this.goalsEl.appendChild(e); }
+      e.querySelector('b').textContent = x.label;
+      e.querySelector('span').textContent = Math.min(x.current, x.target) + ' / ' + x.target;
+      e.querySelector('i').style.transform = 'scaleX(' + Math.max(0, Math.min(1, x.current / x.target)) + ')';
+      e.classList.toggle('done', x.current >= x.target);
+    });
+    Object.keys(this.goalEls).forEach((id) => { if (!ids.has(id)) { this.goalEls[id].remove(); delete this.goalEls[id]; } });
+  },
+  setBattle(b) {
+    if (!b) return;
+    this.battleEl.style.display = b.active ? 'block' : 'none';
+    if (b.active) this.battleEl.textContent = '\u2694\uFE0F Batalla: ' + ((b.points && b.points.me) || 0) + ' pts';
   }
-  g.SupremeFX = { Engine, Snd };
-})(window);
+};
 
 </script>
 <script>
 const q = new URLSearchParams(location.search);
 const topic = q.get('k') || '';
-const withSound = q.get('sound') === '1';
 const boot = document.getElementById('boot');
 const t0 = Date.now();
-const eng = new SupremeFX.Engine(document.getElementById('root'));
+FXLite.init(document.getElementById('root'));
 let hud = null, fxCount = 0;
 if (q.get('debug') === '1') { hud = document.createElement('div'); hud.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99;background:rgba(0,0,0,.8);color:#fff;font:14px sans-serif;padding:10px 12px;border-radius:10px;border:1px solid #38e8ff'; hud.textContent = 'Conectando...'; document.body.appendChild(hud); }
 if (!topic) { boot.innerHTML = '&#9888;&#65039; Falta tu llave (?k=) en el enlace'; }
@@ -325,9 +200,9 @@ else {
       const outer = JSON.parse(e.data);
       if (outer.time && outer.time * 1000 < t0 - 5000) return;
       const m = JSON.parse(outer.message || '{}');
-      if (m.ch === 'overlay:play') { const p = m.d; fxCount++; if (hud) hud.innerHTML = '&#128994; CONECTADO<br>Efectos recibidos: ' + fxCount + '<br>&Uacute;ltimo: ' + (p.fx || (p.bigText ? 'texto' : 'alerta')) + ' · ' + new Date().toLocaleTimeString(); if (!withSound) { delete p.soundUrl; delete p.sound; p.volume = 0; } eng.enqueue(p); }
-      else if (m.ch === 'goals') eng.setGoals(m.d);
-      else if (m.ch === 'battle') eng.setBattle(m.d);
+      if (m.ch === 'overlay:play') { fxCount++; if (hud) hud.innerHTML = '&#128994; CONECTADO<br>Efectos recibidos: ' + fxCount + '<br>&Uacute;ltimo: ' + ((m.d && m.d.fx) || 'alerta') + ' &middot; ' + new Date().toLocaleTimeString(); FXLite.enqueue(m.d); }
+      else if (m.ch === 'goals') FXLite.setGoals(m.d);
+      else if (m.ch === 'battle') FXLite.setBattle(m.d);
     } catch (err) {}
   });
 }
