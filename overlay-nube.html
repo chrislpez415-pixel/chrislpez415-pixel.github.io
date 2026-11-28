@@ -141,14 +141,23 @@
       this.layer = el('div', 'fx-layer', root);
       this.goalsEl = el('div', 'fx-goals', root); this.battleEl = el('div', 'fx-battle', root);
       this.goalEls = {}; this.parts = []; this.spawn = []; this.queue = []; this.busy = false;
-      this.W = 1; this.H = 1; this.k = 1; this.q = 1; this.slow = 0; this.raf = 0; this.last = 0;
+      this.W = 1; this.H = 1; this.k = 1; this.q = 1; this.slow = 0; this.raf = 0; this.last = 0; this.lastTickAt = performance.now();
       this.loop = (t) => {
-        const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t; this.tick(dt);
+        const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t; this.lastTickAt = t; this.tick(dt);
         this.raf = (this.parts.length || this.spawn.length) ? requestAnimationFrame(this.loop) : 0;   // sin nada activo, el ciclo se detiene
       };
+      // Respaldo del ciclo: en LIVE Studio y en pestañas en segundo plano el navegador pausa
+      // requestAnimationFrame y el canvas se congela (el texto y las metas, que van por CSS, sí se ven).
+      // Si hay partículas esperando y el rAF no avanza, un temporizador mueve el ciclo.
+      setInterval(() => {
+        if ((this.parts.length || this.spawn.length) && performance.now() - this.lastTickAt > 120) {
+          if (this.raf) cancelAnimationFrame(this.raf);
+          this.loop(performance.now());
+        }
+      }, 40);
       new ResizeObserver(() => this.resize()).observe(root); this.resize();
     }
-    wake() { if (!this.raf) { this.q = Math.min(1, this.q + 0.15); this.last = performance.now(); this.raf = requestAnimationFrame(this.loop); } }
+    wake() { if (!this.raf) { this.q = Math.min(1, this.q + 0.15); this.last = performance.now(); this.lastTickAt = this.last; this.raf = requestAnimationFrame(this.loop); } }
     resize() {
       const W = this.root.clientWidth || 1, H = this.root.clientHeight || 1;
       this.W = W; this.H = H; this.k = Math.min(1, 1400 / W);
@@ -304,17 +313,19 @@ const withSound = q.get('sound') === '1';
 const boot = document.getElementById('boot');
 const t0 = Date.now();
 const eng = new SupremeFX.Engine(document.getElementById('root'));
+let hud = null, fxCount = 0;
+if (q.get('debug') === '1') { hud = document.createElement('div'); hud.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99;background:rgba(0,0,0,.8);color:#fff;font:14px sans-serif;padding:10px 12px;border-radius:10px;border:1px solid #38e8ff'; hud.textContent = 'Conectando...'; document.body.appendChild(hud); }
 if (!topic) { boot.innerHTML = '&#9888;&#65039; Falta tu llave (?k=) en el enlace'; }
 else {
   const es = new EventSource('https://' + 'ntfy' + '.sh/' + encodeURIComponent(topic) + '/sse');
-  es.onopen = () => { boot.innerHTML = '&#128081; SUPREME LIVE &middot; conectado &#10003;'; setTimeout(() => { boot.style.opacity = '0'; }, 4000); };
-  es.onerror = () => { boot.style.opacity = '1'; boot.innerHTML = '&#128081; SUPREME LIVE &middot; reconectando&hellip;'; };
+  es.onopen = () => { boot.innerHTML = '&#128081; SUPREME LIVE &middot; conectado &#10003;'; setTimeout(() => { boot.style.opacity = '0'; }, 4000); if (hud) hud.innerHTML = '&#128994; CONECTADO<br>Efectos recibidos: 0'; };
+  es.onerror = () => { boot.style.opacity = '1'; boot.innerHTML = '&#128081; SUPREME LIVE &middot; reconectando&hellip;'; if (hud) hud.innerHTML = '&#128308; SIN CONEXI&Oacute;N<br>Efectos recibidos: ' + fxCount; };
   es.addEventListener('message', (e) => {
     try {
       const outer = JSON.parse(e.data);
       if (outer.time && outer.time * 1000 < t0 - 5000) return;
       const m = JSON.parse(outer.message || '{}');
-      if (m.ch === 'overlay:play') { const p = m.d; if (!withSound) { delete p.soundUrl; delete p.sound; p.volume = 0; } eng.enqueue(p); }
+      if (m.ch === 'overlay:play') { const p = m.d; fxCount++; if (hud) hud.innerHTML = '&#128994; CONECTADO<br>Efectos recibidos: ' + fxCount + '<br>&Uacute;ltimo: ' + (p.fx || (p.bigText ? 'texto' : 'alerta')) + ' · ' + new Date().toLocaleTimeString(); if (!withSound) { delete p.soundUrl; delete p.sound; p.volume = 0; } eng.enqueue(p); }
       else if (m.ch === 'goals') eng.setGoals(m.d);
       else if (m.ch === 'battle') eng.setBattle(m.d);
     } catch (err) {}
