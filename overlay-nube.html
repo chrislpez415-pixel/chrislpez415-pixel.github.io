@@ -165,8 +165,9 @@ const FXLite = {
   setGoals(list) {
     const ids = new Set();
     (list || []).filter((x) => x.enabled).forEach((x) => {
-      ids.add(x.id); let e = this.goalEls[x.id];
-      if (!e) { e = this.goalEls[x.id] = document.createElement('div'); e.className = 'fx-goal'; e.innerHTML = '<div class="gt"><b></b><span></span></div><div class="bar"><i></i></div>'; this.goalsEl.appendChild(e); }
+      const key = String(x.id != null ? x.id : (x.type || x.label || 'g'));
+      ids.add(key); let e = this.goalEls[key];
+      if (!e) { e = this.goalEls[key] = document.createElement('div'); e.className = 'fx-goal'; e.innerHTML = '<div class="gt"><b></b><span></span></div><div class="bar"><i></i></div>'; this.goalsEl.appendChild(e); }
       e.querySelector('b').textContent = x.label;
       e.querySelector('span').textContent = Math.min(x.current, x.target) + ' / ' + x.target;
       e.querySelector('i').style.transform = 'scaleX(' + Math.max(0, Math.min(1, x.current / x.target)) + ')';
